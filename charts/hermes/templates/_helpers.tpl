@@ -10,10 +10,19 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 
 
 {{/*
-Image reference resolved to {{ repository }}:{{ tag-or-appVersion }}.
+Image reference.
+
+A release must deploy *immutable bytes*, so when `image.digest` is set the
+reference is `repo@sha256:...` and the tag is only a label. Without a digest
+we fall back to `repo:<tag>` (or the chart's appVersion), which is fine for
+local/dev installs where a rebuild is cheap.
 */}}
 {{- define "hermes.image" -}}
+{{- if .Values.hermes.image.digest -}}
+{{ .Values.hermes.image.repository }}@{{ .Values.hermes.image.digest }}
+{{- else -}}
 {{ .Values.hermes.image.repository }}:{{ default .Chart.AppVersion .Values.hermes.image.tag }}
+{{- end -}}
 {{- end }}
 
 

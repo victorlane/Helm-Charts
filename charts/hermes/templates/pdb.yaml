@@ -6,7 +6,15 @@ metadata:
   labels:
     {{- include "hermes.labels" . | nindent 4 }}
 spec:
-  minAvailable: {{ .Values.hermes.api.podDisruptionBudget.minAvailable }}
+  {{- $pdb := .Values.hermes.api.podDisruptionBudget }}
+  {{- if hasKey $pdb "maxUnavailable" }}
+  # Preferred over minAvailable: this keeps admitting one eviction as the
+  # fleet grows or shrinks, whereas minAvailable: N silently blocks a drain
+  # once the replica count approaches N.
+  maxUnavailable: {{ $pdb.maxUnavailable }}
+  {{- else }}
+  minAvailable: {{ $pdb.minAvailable }}
+  {{- end }}
   selector:
     matchLabels:
       app.kubernetes.io/name: {{ .Chart.Name }}

@@ -1,0 +1,72 @@
+{{- if .Values.hermes.migrate.enabled }}
+{{- /*
+Schema migration for this release.
+
+This used to be an initContainer on the API Deployment, which meant:
+
+  * every API pod raced the same migration (and restarted it on crash),
+  * the schema moved at the same moment new pods started serving, and
+  * a failed migration looked like a crashed API pod.
+
+As a Helm hook it runs once per release, before any pod of the new release
+exists, and its failure stops the rollout instead of producing CrashLoopBackOff.
+Argo CD maps Helm `pre-install`/`pre-upgrade` hooks onto its PreSync phase,
+so the same guarantee holds under Argo's sync.
+
+Deliberately *not* rendering `api.extraEnv`/`scraper.extraEnv`: those carry
+`POSTGRES_HOST_OVERRIDE=hermes-pooler-rw`, and a session-scoped advisory lock
+is meaningless through a transaction-mode pooler. This hook resolves
+POSTGRES_HOST from the secret, i.e. the primary (`hermes-rw`).
+*/ -}}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ .Release.Name }}-migrate
+  labels:
+    {{- include "hermes.labels" . | nindent 4 }}
+    app.kubernetes.io/component: migrate
+  annotations:
+    "helm.sh/hook": pre-install,pre-upgrade
+    "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
+    "helm.sh/hook-weight": "-5"
+spec:
+  # One retry absorbs a transient connect failure; a second failure is a real
+  # error and must stop the release rather than retry into a broken schema.
+  backoffLimit: {{ .Values.hermes.migrate.backoffLimit }}
+  activeDeadlineSeconds: {{ .Values.hermes.migrate.activeDeadlineSeconds }}
+  template:
+    metadata:
+      labels:
+        {{- include "hermes.labels" . | nindent 8 }}
+        app.kubernetes.io/component: migrate
+    spec:
+      restartPolicy: Never
+      {{- with .Values.hermes.image.pullSecrets }}
+      imagePullSecrets:
+        {{- range . }}
+        - name: {{ . }}
+        {{- end }}
+      {{- end }}
+      {{- with .Values.hermes.migrate.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.hermes.migrate.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: migrate
+          image: {{ include "hermes.image" . }}
+          imagePullPolicy: {{ .Values.hermes.image.pullPolicy }}
+          command:
+            - python
+            - manage.py
+            - migrate_locked
+            - --lock-timeout
+            - {{ .Values.hermes.migrate.lockTimeoutSeconds | quote }}
+          env:
+            {{- include "hermes.env" . | nindent 12 }}
+          resources:
+            {{- toYaml .Values.hermes.migrate.resources | nindent 12 }}
+{{- end }}

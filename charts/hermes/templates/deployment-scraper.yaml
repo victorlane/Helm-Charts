@@ -7,9 +7,19 @@ metadata:
     {{- include "hermes.labels" . | nindent 4 }}
     app.kubernetes.io/component: scraper
 spec:
+  {{- if .Values.hermes.maintenance.enabled }}
+  replicas: 0
+  {{- else }}
   replicas: {{ .Values.hermes.scraper.replicas }}
+  {{- end }}
+  # RollingUpdate, not Recreate: the runner stops claiming new tasks on
+  # SIGTERM and drains what it holds, so an overlap between the old and new
+  # pod is safe and a scraper deploy no longer stops work for the duration.
   strategy:
-    type: Recreate     # never run 2 concurrent scrapers per replica boundary
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 1
+      maxSurge: 1
   selector:
     matchLabels:
       app.kubernetes.io/name: {{ .Chart.Name }}
@@ -25,6 +35,10 @@ spec:
         {{- toYaml .Values.hermes.metrics.podAnnotations | nindent 8 }}
         {{- end }}
     spec:
+      # Long enough for the runner to finish every in-flight scrape and
+      # release its claimed tasks; it stops claiming as soon as it sees
+      # SIGTERM.
+      terminationGracePeriodSeconds: 90
       {{- with .Values.hermes.image.pullSecrets }}
       imagePullSecrets:
         {{- range . }}
