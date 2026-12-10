@@ -1,6 +1,7 @@
 {{- $defaultResources := .Values.hermes.cron.resources }}
 {{- $contexts := list
     (dict "name" "sync-network"             "cmd" "sync_network"             "schedule" .Values.hermes.cron.syncNetwork.schedule             "resources" (.Values.hermes.cron.syncNetwork.resources             | default $defaultResources))
+    (dict "name" "sync-wizz-network"        "cmd" "sync_wizz_network"        "schedule" .Values.hermes.cron.syncWizzNetwork.schedule        "resources" (.Values.hermes.cron.syncWizzNetwork.resources        | default $defaultResources))
     (dict "name" "plan-full-sweep"          "cmd" "plan_full_sweep"          "schedule" .Values.hermes.cron.planFullSweep.schedule          "resources" (.Values.hermes.cron.planFullSweep.resources          | default $defaultResources))
     (dict "name" "plan-hot-routes"          "cmd" "plan_hot_routes"          "schedule" .Values.hermes.cron.planHotRoutes.schedule          "resources" (.Values.hermes.cron.planHotRoutes.resources          | default $defaultResources))
     (dict "name" "plan-continuous"          "cmd" "plan_continuous"          "schedule" .Values.hermes.cron.planContinuous.schedule          "resources" (.Values.hermes.cron.planContinuous.resources          | default $defaultResources))

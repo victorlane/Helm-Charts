@@ -69,6 +69,8 @@ hermes:
         memory: "512Mi"
     syncNetwork:
       schedule: "0 2 * * *"     # daily 02:00
+    syncWizzNetwork:
+      schedule: "30 2 * * *"    # daily 02:30
     # Legacy planners. Set schedule to "" to disable; superseded by
     # plan-continuous when you want every-route, all-the-time coverage.
     planFullSweep:

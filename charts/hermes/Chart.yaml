@@ -1,15 +1,16 @@
 apiVersion: v2
 name: hermes
-description: Continuous Ryanair price-history scraper and read API (Django + ASGI + TimescaleDB)
+description: Continuous Ryanair + Wizz Air price-history scraper and read API (Django + ASGI + TimescaleDB)
 type: application
-version: 0.1.4
-appVersion: "0.1.0"
+version: 0.2.0
+appVersion: "0.5.0"
 maintainers:
   - name: Hermes Maintainer
     email: victor@bmlabs.eu
 keywords:
   - hermes
   - ryanair
+  - wizz
   - flights
   - timescaledb
   - scraper
