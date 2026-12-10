@@ -6,7 +6,27 @@ metadata:
     {{- include "hermes.labels" . | nindent 4 }}
     app.kubernetes.io/component: api
 spec:
+  {{- if .Values.hermes.maintenance.enabled }}
+  # Maintenance mode is served by the maintenance Deployment behind the
+  # same Ingress, so this one steps aside entirely instead of competing
+  # with it for the Service's endpoints.
+  replicas: 0
+  {{- else }}
   replicas: {{ .Values.hermes.api.replicas }}
+  {{- end }}
+  # maxUnavailable: 0 makes a rollout open a new pod and wait for it to be
+  # Ready before killing an old one. Together with readinessProbe on
+  # /readyz/ (schema + database, not just "process is up") and the preStop
+  # drain, a release costs zero failed requests.
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: {{ .Values.hermes.api.strategy.maxUnavailable }}
+      maxSurge: {{ .Values.hermes.api.strategy.maxSurge }}
+  # A pod that answers Ready and then fails a request a second later is not
+  # ready. 10s of continuous readiness before it joins the Service is cheap
+  # insurance against a flapping startup.
+  minReadySeconds: {{ .Values.hermes.api.minReadySeconds }}
   selector:
     matchLabels:
       app.kubernetes.io/name: {{ .Chart.Name }}
@@ -22,6 +42,9 @@ spec:
         {{- toYaml .Values.hermes.metrics.podAnnotations | nindent 8 }}
         {{- end }}
     spec:
+      # Long enough for the preStop sleep plus in-flight requests; the
+      # process is killed hard after this, so it must exceed them.
+      terminationGracePeriodSeconds: {{ .Values.hermes.api.terminationGracePeriodSeconds }}
       {{- if .Values.hermes.api.serviceAccountName }}
       serviceAccountName: {{ .Values.hermes.api.serviceAccountName }}
       {{- end }}
@@ -39,17 +62,30 @@ spec:
       tolerations:
         {{- toYaml . | nindent 8 }}
       {{- end }}
-      initContainers:
-        - name: migrate
-          image: {{ include "hermes.image" . }}
-          imagePullPolicy: {{ .Values.hermes.image.pullPolicy }}
-          command: ["python", "manage.py", "migrate", "--noinput"]
-          env:
-            {{- include "hermes.env" . | nindent 12 }}
+      # Spread the two API replicas across nodes so a node drain (or a node
+      # failing) costs one replica, not the whole Service. ScheduleAnyway
+      # keeps a single-ready-node cluster schedulable.
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: {{ .Chart.Name }}
+              app.kubernetes.io/instance: {{ .Release.Name }}
+              app.kubernetes.io/component: api
       containers:
         - name: api
           image: {{ include "hermes.image" . }}
           imagePullPolicy: {{ .Values.hermes.image.pullPolicy }}
+          # Give kube-proxy and the ingress time to drop this pod from
+          # their endpoint lists before the server stops accepting: SIGTERM
+          # alone races the endpoint update and produces a handful of
+          # connection-refused 502s per rollout.
+          lifecycle:
+            preStop:
+              exec:
+                command: ["sh", "-c", "sleep {{ .Values.hermes.api.preStopSleepSeconds }}"]
           args:
             - "uvicorn"
             - "hermes.asgi:application"
@@ -69,14 +105,30 @@ spec:
             - name: {{ $k }}
               value: {{ $v | quote }}
             {{- end }}
-          readinessProbe:
+          # Startup is a process question: is the app listening? 30 x 2s
+          # gives a cold start a minute before the liveness probe takes over.
+          startupProbe:
             httpGet:
               path: /health/
               port: http
-            initialDelaySeconds: 5
+            periodSeconds: 2
+            timeoutSeconds: 2
+            failureThreshold: 30
+          # Readiness is a data question: can this pod reach Postgres, and
+          # is the schema already at the release's migration head? A pod
+          # that fails either is pulled from the Service without being
+          # restarted, which is exactly the behaviour a rolling update
+          # needs while migrations land.
+          readinessProbe:
+            httpGet:
+              path: /readyz/
+              port: http
             periodSeconds: 5
             timeoutSeconds: 2
-            failureThreshold: 3
+            failureThreshold: 4
+          # Liveness stays process-only. Pointing it at /readyz/ would
+          # restart every pod during a database maintenance window instead
+          # of parking them.
           livenessProbe:
             httpGet:
               path: /health/

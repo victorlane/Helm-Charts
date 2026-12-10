@@ -21,6 +21,9 @@ metadata:
     app.kubernetes.io/component: cron
 spec:
   schedule: {{ $ctx.schedule | quote }}
+  # Maintenance windows suspend every CronJob: a planner firing into a
+  # database that is being restarted only produces failed jobs and noise.
+  suspend: {{ or $.Values.hermes.cron.suspend $.Values.hermes.maintenance.enabled }}
   concurrencyPolicy: Forbid
   successfulJobsHistoryLimit: 1
   failedJobsHistoryLimit: 3
@@ -42,6 +45,14 @@ spec:
             {{- range . }}
             - name: {{ . }}
             {{- end }}
+          {{- end }}
+          {{- with $.Values.hermes.cron.nodeSelector }}
+          nodeSelector:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with $.Values.hermes.cron.tolerations }}
+          tolerations:
+            {{- toYaml . | nindent 12 }}
           {{- end }}
           containers:
             - name: {{ $ctx.name }}

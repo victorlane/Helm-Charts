@@ -1,0 +1,114 @@
+{{- if .Values.hermes.maintenance.enabled }}
+{{- /*
+Maintenance mode.
+
+For the upgrades that cannot be zero-downtime — PostgreSQL image or major
+upgrades and database-node drains, where there is one database instance to
+restart — the Ingress is pointed here instead of at the API. Every request
+gets an immediate `503` with `Retry-After`, which is a contract a client can
+act on: the alternative is a hung TCP connection or a 500 with no guidance.
+
+The API, scraper and CronJobs are scaled to zero at the same time (see their
+templates), so nothing keeps writing into a database that is going away.
+*/ -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-maintenance
+  labels:
+    {{- include "hermes.labels" . | nindent 4 }}
+    app.kubernetes.io/component: maintenance
+data:
+  default.conf: |
+    server {
+        listen 8080;
+        server_name _;
+        location / {
+            # `always` is what makes the header survive a 5xx response;
+            # without it nginx only adds headers to successful ones.
+            add_header Retry-After {{ .Values.hermes.maintenance.retryAfterSeconds }} always;
+            add_header Cache-Control "no-store" always;
+            default_type application/json;
+            return 503 '{"status":"maintenance"}';
+        }
+    }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}-maintenance
+  labels:
+    {{- include "hermes.labels" . | nindent 4 }}
+    app.kubernetes.io/component: maintenance
+spec:
+  replicas: 1
+  # A couple of seconds of overlap costs nothing and keeps the 503 page up
+  # while the image is being replaced.
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ .Chart.Name }}
+      app.kubernetes.io/instance: {{ .Release.Name }}
+      app.kubernetes.io/component: maintenance
+  template:
+    metadata:
+      labels:
+        {{- include "hermes.labels" . | nindent 8 }}
+        app.kubernetes.io/component: maintenance
+    spec:
+      {{- with .Values.hermes.image.pullSecrets }}
+      imagePullSecrets:
+        {{- range . }}
+        - name: {{ . }}
+        {{- end }}
+      {{- end }}
+      containers:
+        - name: maintenance
+          image: {{ .Values.hermes.maintenance.image }}
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+          readinessProbe:
+            # tcpSocket, not httpGet: this container's whole job is to answer
+            # 503, and an httpGet probe treats 5xx as failure — it would keep
+            # the only backend out of the Service exactly when it is needed.
+            tcpSocket:
+              port: http
+            initialDelaySeconds: 2
+            periodSeconds: 5
+          resources:
+            {{- toYaml .Values.hermes.maintenance.resources | nindent 12 }}
+          volumeMounts:
+            - name: config
+              mountPath: /etc/nginx/conf.d
+              readOnly: true
+      volumes:
+        - name: config
+          configMap:
+            name: {{ .Release.Name }}-maintenance
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Release.Name }}-maintenance
+  labels:
+    {{- include "hermes.labels" . | nindent 4 }}
+    app.kubernetes.io/component: maintenance
+spec:
+  type: ClusterIP
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+      protocol: TCP
+  selector:
+    app.kubernetes.io/name: {{ .Chart.Name }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/component: maintenance
+{{- end }}

@@ -27,7 +27,7 @@ spec:
             pathType: {{ .pathType }}
             backend:
               service:
-                name: {{ $.Release.Name }}-api
+                name: {{ if $.Values.hermes.maintenance.enabled }}{{ $.Release.Name }}-maintenance{{ else }}{{ $.Release.Name }}-api{{ end }}
                 port:
                   number: 80
           {{- end }}

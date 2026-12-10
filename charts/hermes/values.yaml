@@ -2,6 +2,11 @@ hermes:
   image:
     repository: harbor.bmlabs.eu/victorlane/hermes
     tag: ""           # defaults to .Chart.AppVersion
+    # When set, the image reference is `repository@digest` and `tag` is only
+    # the version label. A release pipeline should always set this: a tag can
+    # be re-pushed, a digest cannot, and `pullPolicy: Always` would silently
+    # make every pod restart a different binary.
+    digest: ""
     pullPolicy: IfNotPresent
     pullSecrets: []
 
@@ -13,6 +18,19 @@ hermes:
     replicas: 2
     workers: 2          # uvicorn --workers
     port: 8000
+    # maxUnavailable: 0 means "never lose a pod to gain one". A rolling
+    # update therefore needs a Ready replacement before the old pod is
+    # killed, which is what makes an upgrade invisible to clients.
+    strategy:
+      maxUnavailable: 0
+      maxSurge: 1
+    # Readiness must hold for this long before a pod joins the Service.
+    minReadySeconds: 10
+    # Must exceed preStopSleepSeconds + the longest in-flight request. The
+    # kubelet SIGKILLs whatever is left when it expires.
+    terminationGracePeriodSeconds: 45
+    # Sleep before exiting so kube-proxy/ingress drop the endpoint first.
+    preStopSleepSeconds: 5
     # If set, the API pod runs as this ServiceAccount. Used to give the
     # /admin page rights to scale the scraper Deployment in/out via the
     # in-cluster API. Leave empty to fall back to the namespace default.
@@ -24,9 +42,12 @@ hermes:
       limits:
         cpu: "1"
         memory: "768Mi"
+    # Set exactly one of maxUnavailable / minAvailable. maxUnavailable is
+    # preferred: it keeps working when you change the replica count, while
+    # minAvailable: 1 silently blocks every drain of a 1-replica deployment.
     podDisruptionBudget:
       enabled: true
-      minAvailable: 1
+      maxUnavailable: 1
     autoscaling:
       enabled: false
       minReplicas: 2
@@ -50,9 +71,56 @@ hermes:
     nodeSelector: {}
     tolerations: []
 
+  # Schema migration, run as a Helm pre-install/pre-upgrade hook: before any
+  # pod of the new release starts, and while the previous release keeps
+  # serving. `migrate_locked` takes a Postgres advisory lock so a retried or
+  # duplicated hook cannot race itself. Migrations must be expand-only for
+  # this to be safe — CI enforces that (see the app's lintmigrations gate).
+  migrate:
+    enabled: true
+    backoffLimit: 1
+    activeDeadlineSeconds: 3600
+    lockTimeoutSeconds: 15
+    resources:
+      requests:
+        cpu: "100m"
+        memory: "256Mi"
+      limits:
+        cpu: "1"
+        memory: "1Gi"
+    # The hook connects straight to the primary (never the pooler), so it
+    # must be schedulable next to it: no API/scraper nodeSelector here
+    # unless your database node is reachable from those nodes too.
+    nodeSelector: {}
+    tolerations: []
+
+  # Maintenance mode: swap the Ingress backend for a tiny nginx that answers
+  # every request with 503 + Retry-After, and scale the API, scraper and
+  # CronJobs out of the way. Used for the upgrades that cannot be
+  # zero-downtime — PostgreSQL image/major upgrades and database-node drains,
+  # where there is only one database instance to restart.
+  maintenance:
+    enabled: false
+    image: nginxinc/nginx-unprivileged:1.27-alpine
+    # Seconds advertised in Retry-After. Long enough that a client backs off
+    # past a database restart instead of hammering the 503.
+    retryAfterSeconds: 3600
+    resources:
+      requests:
+        cpu: "10m"
+        memory: "16Mi"
+      limits:
+        cpu: "100m"
+        memory: "64Mi"
+
   # CronJobs that plan work and refresh derived tables. Disable individually
   # if you want to drive them externally.
   cron:
+    # Suspend every CronJob. `maintenance.enabled` also forces this: a
+    # planner firing during a database window only produces failed jobs.
+    suspend: false
+    nodeSelector: {}
+    tolerations: []
     # Default resources for every cronjob. Lowered from 500m → 200m limit
     # after a single cronjob burst (test_proxies: many proxy HTTP probes in
     # parallel) was pushing cx33 workers to 90%+ saturation, starving kubelet
