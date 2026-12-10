@@ -689,6 +689,27 @@ entries:
     version: 0.1.0
   hermes:
   - apiVersion: v2
+    appVersion: 0.5.0
+    created: "2026-12-10T16:33:57.311582673Z"
+    description: Continuous Ryanair + Wizz Air price-history scraper and read API
+      (Django + ASGI + TimescaleDB)
+    digest: 703c7577f79b122d25b50797a4ee8cd57f9295a3daf38e37549797941bf4103d
+    keywords:
+    - hermes
+    - ryanair
+    - wizz
+    - flights
+    - timescaledb
+    - scraper
+    maintainers:
+    - email: victor@bmlabs.eu
+      name: Hermes Maintainer
+    name: hermes
+    type: application
+    urls:
+    - https://github.com/victorlane/Helm-Charts/releases/download/hermes-0.2.0/hermes-0.2.0.tgz
+    version: 0.2.0
+  - apiVersion: v2
     appVersion: 0.1.0
     created: "2026-06-28T22:29:34.967189958Z"
     description: Continuous Ryanair price-history scraper and read API (Django + ASGI
@@ -1031,4 +1052,4 @@ entries:
     urls:
     - https://github.com/victorlane/Helm-Charts/releases/download/twenty-crm-0.0.1/twenty-crm-0.0.1.tgz
     version: 0.0.1
-generated: "2026-06-28T22:29:35.103434764Z"
+generated: "2026-12-10T16:33:57.311639733Z"
